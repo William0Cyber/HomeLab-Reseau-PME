@@ -135,7 +135,7 @@ pme.local
 - Configuration ordinateur > Modèles d'administration > Système > Accès au stockage amovible : « Toutes les classes de stockage amovible : refuser tout accès ».
 - But : empêcher les fuites de données et l'entrée de logiciels malveillants par clé USB, quel que soit l'utilisateur.
 
-**Preuve :** `gpresult /r /scope computer` montre GPO_Postes_BlocageUSB appliquée, et le lecteur S: apparaît pour la compta.
+**Preuve :** `gpresult /r /scope computer` montre GPO_Postes_BlocageUSB appliquée, et le lecteur S: apparaît pour la compta. Le blocage USB n'a pas été testé avec une vraie clé : sur une VM Hyper-V, ce n'est pas possible simplement.
 
 ![Droits du partage Compta](images/11-droits-partage-compta.png)
 ![Lecteur S: chez un employé de la compta](images/12-lecteur-compta.png)
@@ -187,17 +187,17 @@ L'exception (le serveur) passe avant le blocage général, et internet arrive en
 
 ### Tests
 
-Le poste client a été placé successivement dans chaque VLAN (Hyper-V > Carte réseau > identification de réseau local virtuel).
+Le poste client a été placé dans le VLAN 99, puis dans le VLAN 10 (Hyper-V > Carte réseau > identification de réseau local virtuel).
 
 | Test | VLAN 99 INVITES | VLAN 10 COMPTA |
 |---|---|---|
 | Adresse reçue | 10.0.99.100, suffixe invites.local | 10.0.10.100, suffixe pme.local |
 | Serveur AD (10.0.0.10) | ❌ bloqué | ✅ joignable, connexion au domaine et lecteur S: |
-| Box (192.168.1.1) | ❌ bloquée | ❌ bloquée |
-| Autre service (10.0.20.1, RH) | ❌ bloqué | ❌ bloqué |
+| Box (192.168.1.1) | ❌ bloquée | non testé |
+| Passerelle RH (10.0.20.1) | non testé | ❌ bloquée |
 | Internet (google.fr) | ✅ | ✅ |
 
-**Résultat :** chaque service accède au serveur et à internet, mais pas aux autres services. Les invités n'ont qu'internet.
+**Résultat :** la compta accède au serveur et à internet, mais pas au réseau des RH. Les invités n'ont qu'internet. Le VLAN RH reprend exactement les règles de COMPTA, mais je ne l'ai pas testé avec un poste.
 
 ![Interfaces VLAN](images/14-interfaces-vlan.png)
 ![Règles INVITES](images/16-regles-invites.png)
@@ -212,66 +212,68 @@ Le poste client a été placé successivement dans chaque VLAN (Hyper-V > Carte 
 
 ### 1. Le lecteur S: n'apparaissait pas
 
-`gpresult /r` montrait la GPO appliquée, mais aucun lecteur. Diagnostic couche par couche :
+`gpresult /r` montrait bien la GPO appliquée, mais aucun lecteur dans l'explorateur. Plutôt que de tout refaire, j'ai vérifié chaque couche, l'une après l'autre :
 
-1. `ping 10.0.0.10` → OK, le réseau fonctionne.
-2. `net share` sur le serveur → le partage Compta existe.
-3. `Test-NetConnection 10.0.0.10 -Port 445` → True, le SMB est joignable.
-4. Relecture de la GPO → le chemin commençait par **un seul anti-slash** (`\SRV-AD01\Compta`).
+1. `ping 10.0.0.10` : le serveur répond, le réseau n'est pas en cause.
+2. `net share` sur le serveur : le partage Compta existe.
+3. `Test-NetConnection 10.0.0.10 -Port 445` : True, le partage de fichiers (SMB) est joignable.
+4. Restait la GPO elle-même. En la relisant, j'ai vu que le chemin commençait par **un seul anti-slash** : `\SRV-AD01\Compta`.
 
-**Cause :** une disposition de clavier QWERTY Canada dans la VM, qui changeait la touche de l'anti-slash. Chemin corrigé en `\\SRV-AD01\Compta`, une seule disposition de clavier gardée.
+La faute venait du clavier : la VM était en QWERTY Canada, où l'anti-slash n'est pas au même endroit. J'ai corrigé le chemin en `\\SRV-AD01\Compta` et gardé une seule disposition de clavier. Le lecteur est apparu à la reconnexion suivante.
 
-**Leçon :** quand la configuration est « appliquée » mais que rien ne marche, éliminer les couches une par une (réseau, service, port, configuration) plutôt que de tout refaire.
+### 2. Des règles de pare-feu dans le mauvais ordre
 
-### 2. Règles de pare-feu dans le mauvais ordre
+Sur INVITES, puis de nouveau sur COMPTA, la règle qui autorise internet s'est retrouvée tout en haut. Comme pfSense applique la première règle qui correspond, elle laissait tout passer, et les règles de blocage en dessous ne servaient à rien.
 
-Sur INVITES, puis sur COMPTA, la règle « Pass vers any » s'est retrouvée en haut. Comme pfSense s'arrête à la première règle qui correspond, tout passait, et les règles de blocage n'étaient jamais lues.
+J'ai remis les règles dans l'ordre (l'exception, puis le blocage, puis internet). Depuis, je relis la liste avant chaque Apply Changes, et je vérifie par un test.
 
-**Correction :** règles réordonnées (exception, puis blocage, puis internet), relues avant de cliquer sur Apply Changes, puis vérifiées par des tests.
+### 3. Un blocage trop étroit pour les invités
 
-### 3. Les invités pouvaient joindre la box
+Ma première règle ne bloquait que 10.0.0.0/8. En la relisant avant de tester, je me suis rendu compte qu'elle laissait passer la box et l'adresse WAN de pfSense, qui sont en 192.168.1.0/24.
 
-La première règle ne bloquait que 10.0.0.0/8. Les tests ont montré que les invités atteignaient encore la box et l'adresse WAN de pfSense, en 192.168.1.0/24.
-
-**Correction :** alias RESEAUX_PRIVES avec les trois plages privées. Mettre 172 ou 192 en /8 aurait bloqué de vraies adresses publiques.
+J'ai créé l'alias RESEAUX_PRIVES avec les trois plages privées. J'avais d'abord pensé mettre 172 et 192 en /8, mais ça aurait aussi bloqué de vraies adresses publiques. Le test a ensuite confirmé que la box n'était plus joignable.
 
 ### 4. Pas de DHCP possible sur les VLAN
 
-Les onglets des VLAN n'apparaissaient pas dans DHCP Server. **Cause :** masque laissé en /32, soit une seule adresse et aucune place pour distribuer des baux. Corrigé en /24.
+Les VLAN n'apparaissaient pas dans le menu DHCP Server. J'avais laissé le masque en /32 sur leurs interfaces : une seule adresse, donc aucune place pour en distribuer. Corrigé en /24.
 
-### 5. Conflit d'adresses entre le LAN et la box
+### 5. Le LAN en conflit avec la box
 
-Le LAN de pfSense n'obtenait pas d'adresse : la box utilisait déjà 192.168.1.0/24, côté WAN. Deux interfaces ne peuvent pas être dans le même réseau. **Correction :** LAN en 10.0.0.0/24.
+À l'installation, pfSense propose 192.168.1.1/24 pour le LAN. Or le WAN recevait déjà une adresse de la box dans ce même réseau, et deux interfaces ne peuvent pas être dans le même réseau. J'ai passé le LAN en 10.0.0.1/24.
 
-### En bref
+### Plus rapidement
 
-- Après la promotion en contrôleur de domaine, les comptes locaux n'existent plus : connexion avec `PME\Administrateur`.
-- La session étendue d'Hyper-V passe par le Bureau à distance, auquel un simple employé n'a pas droit : connexion en console pour tester avec un compte utilisateur.
+- Après la promotion en contrôleur de domaine, les comptes locaux du serveur n'existent plus : il faut se connecter avec `PME\Administrateur`.
+- La session étendue d'Hyper-V passe par le Bureau à distance, auquel un employé n'a pas droit. Pour tester avec le compte de Julie, j'ai désactivé la session étendue.
 
 ---
 
 ## Sécurité
 
-- Aucun mot de passe dans ce dépôt ni sur les captures. Le mot de passe DSRM est rangé dans un gestionnaire de mots de passe.
+- Aucun mot de passe dans ce dépôt ni sur les captures. Les mots de passe du labo sont dans un gestionnaire de mots de passe.
+- Le mot de passe administrateur par défaut de pfSense a été changé dès la première connexion.
 - Aucune adresse IP publique visible : IPv6 désactivée sur le WAN, `tracert` coupé après la box.
-- Comptes utilisateurs fictifs.
+- Les comptes utilisateurs sont fictifs.
 
 ---
 
 ## Ce que j'ai appris
 
-- Un plan d'adressage se prévoit avant de configurer quoi que ce soit.
-- Les droits se donnent à des groupes, jamais à des personnes : un nouvel employé, c'est juste un ajout dans un groupe.
-- Un partage Windows a deux couches de droits (partage et NTFS), et les deux doivent autoriser l'accès.
-- Une GPO utilisateur suit la personne, une GPO ordinateur s'applique au poste.
+- Le plan d'adressage se prévoit avant de configurer quoi que ce soit. Mon conflit avec la box venait de là.
+- On donne les droits à des groupes, pas à des personnes. Pour un nouvel employé de la compta, il suffit de l'ajouter dans GG_Compta.
+- Un partage Windows a deux niveaux de droits, le partage et le NTFS, et il faut que les deux autorisent l'accès.
+- Une GPO utilisateur suit la personne sur tous les postes, une GPO ordinateur s'applique au poste, quel que soit l'utilisateur.
 - Sur un pare-feu, l'ordre des règles compte autant que les règles elles-mêmes.
-- On ne valide pas une règle parce qu'elle « a l'air bonne » : on la teste depuis le réseau concerné.
+- Une règle qui « a l'air bonne » ne suffit pas : je la teste depuis le réseau concerné.
+- Quand quelque chose est « appliqué » mais ne marche pas, je vérifie couche par couche au lieu de tout recommencer.
 
 ---
 
 ## Pistes d'amélioration
 
-- Renommer le poste client selon une convention (`PC-COMPTA01`) avant de le joindre au domaine.
+- Tester les règles du VLAN RH avec un poste, et le blocage USB sur une machine physique.
+- Limiter la règle vers le serveur aux ports utiles (DNS, Kerberos, LDAP, SMB) au lieu d'ouvrir toute l'adresse.
+- Utiliser un nom de domaine interne basé sur un vrai domaine (par exemple `ad.monentreprise.fr`) plutôt que `.local`, que Microsoft déconseille aujourd'hui.
+- Nommer les postes selon une convention (`PC-COMPTA01`) avant de les joindre au domaine.
 - Ajouter un second contrôleur de domaine pour la redondance.
-- Restreindre la règle vers le serveur aux seuls ports nécessaires (DNS, Kerberos, LDAP, SMB) au lieu de toute l'adresse.
-- Ajouter un VPN pour l'accès à distance et centraliser les journaux du pare-feu.
+- Mettre en place un VPN pour le travail à distance et centraliser les journaux du pare-feu.
