@@ -1,6 +1,6 @@
 # Homelab : réseau d'une PME (pfSense, Active Directory, GPO, VLAN)
 
-Réseau complet d'une petite entreprise fictive, monté de zéro dans des machines virtuelles Hyper-V : un pare-feu pfSense, un domaine Active Directory, des partages protégés par groupe, des GPO, et une segmentation en VLAN avec des règles de pare-feu testées une par une.
+Réseau complet d'une petite entreprise fictive, monté de zéro dans des machines virtuelles Hyper-V : un pare-feu pfSense, un domaine Active Directory, un dossier partagé protégé par groupe, des GPO, et une segmentation en VLAN avec des règles de pare-feu vérifiées par des tests.
 
 **Compétences mises en œuvre :** pfSense · Active Directory · DNS · DHCP · GPO · droits NTFS et de partage · VLAN 802.1Q · règles de pare-feu · Hyper-V · PowerShell · diagnostic réseau
 
@@ -68,7 +68,7 @@ Réseau complet d'une petite entreprise fictive, monté de zéro dans des machin
 
 - Deux interfaces : WAN (hn0) en DHCP depuis la box, LAN (hn1) en **10.0.0.1/24**.
 - Serveur DHCP sur le LAN, plage 10.0.0.100 à 10.0.0.200.
-- « Block RFC1918 Private Networks » décoché sur le WAN : la box est elle-même dans un réseau privé (192.168.1.0/24), le trafic aurait été bloqué.
+- « Block RFC1918 Private Networks » décoché sur le WAN, comme on le fait quand pfSense est placé derrière une box : son WAN est lui-même dans un réseau privé (192.168.1.0/24).
 - Mot de passe administrateur par défaut remplacé, IPv6 désactivée sur le WAN (le LAN n'utilise que l'IPv4).
 
 **Preuve :** depuis le poste client, `tracert 1.1.1.1` passe d'abord par pfSense (10.0.0.1), puis par la box. Le trafic traverse bien le pare-feu.
@@ -120,22 +120,22 @@ pme.local
 
 - `C:\Partages\Compta` sur SRV-AD01, partagé sous le nom « Compta ».
 - **Droits de partage :** « Tout le monde » retiré, GG_Compta en Modifier.
-- **Droits NTFS :** héritage désactivé, « Utilisateurs du domaine » retiré, GG_Compta en Modification.
+- **Droits NTFS :** héritage désactivé, groupe « Utilisateurs » retiré, GG_Compta en Modification. Restent Administrateurs, Système et Créateur propriétaire.
 - Pourquoi désactiver l'héritage : sans ça, le dossier reprend les droits du disque C:, où tous les utilisateurs du domaine peuvent lire.
 
 ### GPO_Compta_Lecteur
 
 - Liée à l'UO PME > Utilisateurs > Compta.
-- Configuration utilisateur > Préférences > Mappages de lecteurs : `\\SRV-AD01\Compta` en **S:**.
+- Configuration utilisateur > Préférences > Paramètres Windows > Mappages de lecteurs : `\\SRV-AD01\Compta` en **S:**.
 - La règle suit l'utilisateur : un employé de la compta retrouve son lecteur sur n'importe quel poste.
 
 ### GPO_Postes_BlocageUSB
 
 - Liée à l'UO PME > Ordinateurs.
-- Configuration ordinateur > Modèles d'administration > Système > Accès au stockage amovible : « Toutes les classes de stockage amovible : refuser tout accès ».
+- Configuration ordinateur > Stratégies > Modèles d'administration > Système > Accès au stockage amovible : « Toutes les classes de stockage amovible : refuser tout accès ».
 - But : empêcher les fuites de données et l'entrée de logiciels malveillants par clé USB, quel que soit l'utilisateur.
 
-**Preuve :** `gpresult /r /scope computer` montre GPO_Postes_BlocageUSB appliquée, et le lecteur S: apparaît pour la compta. Le blocage USB n'a pas été testé avec une vraie clé : sur une VM Hyper-V, ce n'est pas possible simplement.
+**Preuves :** le lecteur S: apparaît chez un employé de la compta, et `gpresult /r /scope computer` montre GPO_Postes_BlocageUSB appliquée au poste. Je n'ai pas pu tester le blocage avec une vraie clé : Hyper-V ne transmet pas simplement une clé USB à une VM.
 
 ![Droits du partage Compta](images/11-droits-partage-compta.png)
 ![Lecteur S: chez un employé de la compta](images/12-lecteur-compta.png)
@@ -200,8 +200,8 @@ Le poste client a été placé dans le VLAN 99, puis dans le VLAN 10 (Hyper-V > 
 **Résultat :** la compta accède au serveur et à internet, mais pas au réseau des RH. Les invités n'ont qu'internet. Le VLAN RH reprend exactement les règles de COMPTA, mais je ne l'ai pas testé avec un poste.
 
 ![Interfaces VLAN](images/14-interfaces-vlan.png)
-![Règles INVITES](images/16-regles-invites.png)
-![Test depuis le VLAN invités](images/15-test-invites.png)
+![Règles INVITES](images/15-regles-invites.png)
+![Test depuis le VLAN invités](images/16-test-invites.png)
 ![Règles COMPTA](images/17-regles-compta.png)
 ![Test depuis le VLAN COMPTA : ipconfig et ping](images/18-test-compta-ipconfig.png)
 ![Test depuis le VLAN COMPTA : lecteur S:](images/19-test-compta-lecteur.png)
@@ -239,7 +239,7 @@ Les VLAN n'apparaissaient pas dans le menu DHCP Server. J'avais laissé le masqu
 
 ### 5. Le LAN en conflit avec la box
 
-À l'installation, pfSense propose 192.168.1.1/24 pour le LAN. Or le WAN recevait déjà une adresse de la box dans ce même réseau, et deux interfaces ne peuvent pas être dans le même réseau. J'ai passé le LAN en 10.0.0.1/24.
+Par défaut, pfSense met son LAN en 192.168.1.1/24. Or le WAN recevait déjà une adresse de la box dans ce même réseau, et deux interfaces ne peuvent pas être dans le même réseau. J'ai passé le LAN en 10.0.0.1/24.
 
 ### Plus rapidement
 
