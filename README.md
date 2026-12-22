@@ -73,6 +73,7 @@ Réseau complet d'une petite entreprise fictive, monté de zéro dans des machin
 
 **Preuve :** depuis le poste client, `tracert 1.1.1.1` passe d'abord par pfSense (10.0.0.1), puis par la box. Le trafic traverse bien le pare-feu.
 
+![Paramètres de la VM pfSense](images/01-vm-pfsense-parametres.png)
 ![Console pfSense : WAN et LAN](images/02-console-wan-lan.png)
 ![Tableau de bord pfSense](images/04-webgui-pfsense.png)
 ![tracert depuis le client](images/05-tracert-client.png)
@@ -105,6 +106,7 @@ pme.local
 - Groupes globaux de sécurité, un par service. Les droits sont donnés aux groupes, jamais aux personnes.
 - Poste client joint au domaine et rangé dans PME > Ordinateurs. `whoami` renvoie `pme\j.martin`.
 
+![IP fixe de SRV-AD01](images/06-ip-fixe-srv-ad01.png)
 ![Domaine pme.local](images/07-domaine-pme-local.png)
 ![Unités d'organisation et utilisateurs](images/08-ou-utilisateurs.png)
 ![Membres du groupe GG_Compta](images/09-groupe-compta.png)
